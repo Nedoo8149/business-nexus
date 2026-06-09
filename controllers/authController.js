@@ -1,4 +1,4 @@
-import bcrypt from 'bcryptjs'; // bcrypt ki jagah bcryptjs use karein (zyada stable hai)
+import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
 import Profile from '../models/Profile.js';
@@ -7,7 +7,9 @@ const generateToken = (id, role) => {
   return jwt.sign({ id, role }, process.env.JWT_SECRET || 'nexus_super_secret_key', { expiresIn: '1d' });
 };
 
-// --- 1. User Registration ---
+// ==========================================
+// 1. User Registration
+// ==========================================
 export const register = async (req, res) => {
   try {
     const { name, email, password, role } = req.body;
@@ -17,12 +19,10 @@ export const register = async (req, res) => {
       return res.status(400).json({ message: "User already exists" });
     }
 
-    const hashedPassword = await bcrypt.hash(password, 10);
-
     const newUser = new User({
-      name, // Name save kar rahe hain
+      name, 
       email,
-      password: hashedPassword,
+      password, // Plain text jayega, Mongoose khud hash karega
       role
     });
     await newUser.save();
@@ -31,13 +31,29 @@ export const register = async (req, res) => {
     await newProfile.save();
 
     const token = generateToken(newUser._id, newUser.role);
-    res.status(201).json({ user: newUser, token, message: "Registered successfully!" });
+    
+    res.status(201).json({ 
+      message: "Registered successfully!",
+      token, 
+      user: {
+        _id: newUser._id,
+        name: newUser.name,
+        email: newUser.email,
+        role: newUser.role,
+        avatarUrl: newUser.avatarUrl,
+        bio: newUser.bio,
+        walletBalance: newUser.walletBalance,
+        walletNumber: newUser.walletNumber
+      } 
+    });
   } catch (error) {
     res.status(500).json({ message: "Server error", error: error.message });
   }
 };
 
-// --- 2. User Login (Updated OTP Save Logic) ---
+// ==========================================
+// 2. User Login (Updated with Fallback Data)
+// ==========================================
 export const login = async (req, res) => {
   try {
     const { email, password } = req.body;
@@ -47,46 +63,62 @@ export const login = async (req, res) => {
       return res.status(404).json({ message: "User not found" });
     }
 
-    // Password compare karna
-    const isPasswordCorrect = await bcrypt.compare(password, user.password);
+    let isPasswordCorrect = false;
+    if (typeof user.matchPassword === 'function') {
+      isPasswordCorrect = await user.matchPassword(password);
+    } else {
+      isPasswordCorrect = await bcrypt.compare(password, user.password);
+    }
+
     if (!isPasswordCorrect && user.password !== password) {
       return res.status(400).json({ message: "Invalid credentials" });
     }
 
-    // 6-Digit Mock OTP Generate karein
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
     
-    // DIRECT SAVE KAREIN (updateOne ki jagah) taake schema strictly update ho
     user.otp = otp;
     await user.save(); 
 
-    // Terminal par Mock Email dikhayen
     console.log(`\n=================================`);
     console.log(`📧 NEW LOGIN REQUEST FOR: ${email}`);
     console.log(`🔐 GENERATED OTP SAVED IN DB: ${otp}`);
     console.log(`=================================\n`);
 
+    const token = generateToken(user._id, user.role);
+
+    // FIX: Yahan user object lazmi bhej rahe hain taake frontend direct login flow mein crash na ho
     res.status(200).json({ 
       message: "OTP sent to your email", 
       require2FA: true, 
       userId: user._id,
-      mockOtp: otp 
+      mockOtp: otp,
+      token, // Direct auth ke liye
+      user: {
+        _id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        avatarUrl: user.avatarUrl,
+        bio: user.bio,
+        walletBalance: user.walletBalance,
+        walletNumber: user.walletNumber
+      }
     });
   } catch (error) {
     res.status(500).json({ message: "Server error", error: error.message });
   }
 };
 
-// --- 3. Verify OTP (Updated Strict Comparison & Logging) ---
+// ==========================================
+// 3. Verify OTP
+// ==========================================
 export const verifyOTP = async (req, res) => {
   try {
     const { userId, otp } = req.body;
     const user = await User.findById(userId);
 
-    // Terminal par debug log taake pata chale masla kahan tha
     console.log(`🔍 VERIFYING OTP: Frontend sent [${otp}] | Database has [${user?.otp}]`);
 
-    // STRICT COMPARISON: Dono ko strictly string bana kar aur spaces hata kar check karein
     if (!user || String(user.otp).trim() !== String(otp).trim()) {
       console.log(`❌ ERROR: OTP Mismatch!`);
       return res.status(400).json({ message: 'Invalid or Expired OTP' });
@@ -94,13 +126,25 @@ export const verifyOTP = async (req, res) => {
 
     console.log(`✅ SUCCESS: OTP Matched! Logging in...`);
 
-    // OTP successful hone par clear kar dein
     user.otp = null;
     await user.save();
 
     const token = generateToken(user._id, user.role);
 
-    res.status(200).json({ user, token, message: "Logged in successfully!" });
+    res.status(200).json({ 
+      message: "Logged in successfully!",
+      token, 
+      user: {
+        _id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        avatarUrl: user.avatarUrl,
+        bio: user.bio,
+        walletBalance: user.walletBalance,
+        walletNumber: user.walletNumber
+      } 
+    });
   } catch (error) {
     res.status(500).json({ message: 'OTP Verification Failed', error: error.message });
   }

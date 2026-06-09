@@ -2,9 +2,21 @@ import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs'; // Naya package
 
 const userSchema = new mongoose.Schema({
+   name: {
+    type: String,
+    default: '', // ✅ YE ADD KARO
+  },
   email: { type: String, required: true, unique: true },
   password: { type: String, required: true },
   role: { type: String, enum: ['entrepreneur', 'investor'], required: true },
+   avatarUrl: {
+    type: String,
+    default: '', // ✅ YE ADD KARO
+  },
+  bio: {
+    type: String,
+    default: '', // ✅ YE ADD KARO
+  },
   walletBalance: { type: Number, default: 0 },
   walletNumber: { type: String, sparse: true },
   // NAYA FIELD: 2FA OTP ke liye
